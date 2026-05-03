@@ -188,6 +188,110 @@ The script waits **600ms between each unsubscribe call** (~100/min). This keeps 
 
 ---
 
+## Fallback — Console Script
+
+If the extension stops working due to a YouTube API change or Chrome policy update, you can run the same logic directly in the browser console — no installation needed.
+
+1. Open [youtube.com](https://www.youtube.com) and make sure you're logged in
+2. Press `F12` → go to the **Console** tab
+3. Paste the script below and hit `Enter`
+
+```js
+// YouTube Bulk Unsubscribe — paste in DevTools console on youtube.com
+(async () => {
+  const delay = ms => new Promise(r => setTimeout(r, ms));
+
+  const getToken = () => {
+    const el = document.cookie.split(';')
+      .find(c => c.trim().startsWith('SAPISID='));
+    if (!el) throw new Error('Not logged in to YouTube');
+    return el.trim().split('=')[1];
+  };
+
+  const buildAuth = (sapisid) => {
+    const ts = Math.floor(Date.now() / 1000);
+    const str = `${ts} ${sapisid} https://www.youtube.com`;
+    return crypto.subtle.digest('SHA-1', new TextEncoder().encode(str))
+      .then(buf => {
+        const hex = [...new Uint8Array(buf)]
+          .map(b => b.toString(16).padStart(2, '0')).join('');
+        return `SAPISIDHASH ${ts}_${hex}`;
+      });
+  };
+
+  const ytFetch = async (endpoint, body) => {
+    const sapisid = getToken();
+    const auth = await buildAuth(sapisid);
+    const res = await fetch(`https://www.youtube.com/youtubei/v1/${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': auth,
+        'X-Origin': 'https://www.youtube.com',
+      },
+      body: JSON.stringify({
+        context: {
+          client: { clientName: 'WEB', clientVersion: '2.20240101' }
+        },
+        ...body
+      })
+    });
+    return res.json();
+  };
+
+  let token = '', total = 0, done = 0;
+  console.log('%c▶ Fetching subscriptions...', 'color:#4ade80;font-weight:bold');
+
+  do {
+    const data = await ytFetch('browse', {
+      browseId: 'FEchannels',
+      ...(token ? { continuation: token } : {})
+    });
+
+    const items =
+      data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]
+        ?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]
+        ?.itemSectionRenderer?.contents?.[0]
+        ?.shelfRenderer?.content?.expandedShelfContentsRenderer?.items
+      || data?.onResponseReceivedActions?.[0]
+        ?.appendContinuationItemsAction?.continuationItems
+      || [];
+
+    for (const item of items) {
+      const channel = item?.channelRenderer;
+      if (!channel) continue;
+      total++;
+      const name = channel?.title?.simpleText || 'Unknown';
+      const channelId = channel?.channelId;
+      await ytFetch('subscription/unsubscribe', { channelIds: [channelId] });
+      done++;
+      console.log(`✓ [${done}] Unsubscribed from ${name}`);
+      await delay(500);
+    }
+
+    token = data?.onResponseReceivedActions?.[0]
+      ?.appendContinuationItemsAction?.continuationItems
+      ?.find(i => i?.continuationItemRenderer)
+      ?.continuationItemRenderer?.continuationEndpoint
+      ?.continuationCommand?.token
+      || data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.[0]
+        ?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]
+        ?.itemSectionRenderer?.contents?.[0]
+        ?.shelfRenderer?.content?.expandedShelfContentsRenderer
+        ?.continuations?.[0]?.nextContinuationData?.continuation
+      || '';
+
+  } while (token);
+
+  console.log(`%c✔ Done! Unsubscribed from ${done} channel(s).`,
+    'color:#4ade80;font-weight:bold;font-size:14px');
+})();
+```
+
+> This works because DevTools runs in the page's own JavaScript context (`https://www.youtube.com`), so `fetch()` carries the correct origin and `document.cookie` is fully accessible — no CORS, no extension world isolation.
+
+---
+
 ## License
 
 MIT — do whatever you want with it.
