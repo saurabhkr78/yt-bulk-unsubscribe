@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "YT Bulk Unsubscribe",
+  "version": "1.0",
+  "description": "Unsubscribe from all YouTube channels in one click.",
+  "permissions": ["scripting", "tabs"],
+  "host_permissions": ["https://www.youtube.com/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icon.png"
+    }
+  }
+}
